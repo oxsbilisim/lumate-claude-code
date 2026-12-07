@@ -20,7 +20,7 @@ const http = require('node:http');
 const https = require('node:https');
 const requestFiles = require('./request-files.js');
 
-const VERSION = '0.7.0';
+const VERSION = '0.7.1';
 const num = (name, dflt) => { const v = Number(process.env[name]); return Number.isFinite(v) && v >= 0 && process.env[name] !== '' && process.env[name] != null ? v : dflt; };
 const RETRY_MS = num('LUMATE_PROXY_RETRY_MS', 180000);
 const BACKOFF_MS = Math.max(1, num('LUMATE_PROXY_BACKOFF_MS', 500));
@@ -57,7 +57,7 @@ function endpoint() {
   return { url: `${u.origin}${u.pathname.replace(/\/+$/, '')}/mcp` };
 }
 
-// The headers of one attempt: run headers.sh, which prints {"Authorization": "Bearer <key>"} or {} (null: it failed or timed out).
+// The headers of one attempt: run headers.sh, which prints {"Authorization": "Bearer <key>", "X-Lumate-Root": "<folder hash>"} or {} (null: it failed or timed out).
 const projectDir = process.argv[2] || process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const headersScript = process.env.LUMATE_PROXY_HEADERS || path.join(__dirname, 'headers.sh');
 function readHeaders() {

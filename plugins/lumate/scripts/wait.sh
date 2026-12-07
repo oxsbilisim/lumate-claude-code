@@ -40,13 +40,13 @@ while :; do
     exit 2
   fi
   n=$poll; [ "$left" -lt "$n" ] && n=$left
-  code=$(lumate_poll "/api/connector/sessions/wait?session_id=$sid&role=$(lumate_role)&timeout=$n" "$((n + 10))" "$body_file")
+  code=$(lumate_poll "/api/connector/sessions/wait?session_id=$sid&role=$(lumate_role)&form=pointer&timeout=$n" "$((n + 10))" "$body_file")
   case $code in
     200 | 204)
       pause=$retry
       text=
       [ "$code" = 200 ] && text=$(cat "$body_file" 2>/dev/null | lumate_clean)
-      if [ -n "$text" ]; then lumate_note_requests "$sid" "$text"; printf '%s\n' "$text" | lumate_wrap >&2; exit 2; fi
+      if [ -n "$text" ]; then printf '%s\n' "$text" | lumate_wrap >&2; exit 2; fi
       [ $(($(date +%s) - t0)) -ge 1 ] || sleep 1   # an answer that came at once is not polled in a hot loop
       ;;
     401 | 403) exit 0 ;;   # the key is refused: a new one is needed, so stay quiet

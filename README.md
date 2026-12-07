@@ -40,8 +40,9 @@ prompt to paste into Claude Code in the project folder. It writes the project's 
 - `/lumate-link <address> <code>` connects a project with the line shown in Lumate's dialog.
 - Waiting questions are shown at session start and after your prompts, each once. These come only with the personal `LUMATE_URL` and
   `LUMATE_TOKEN` (a project's key cannot read them).
-- While a colleague's question is open, the session is read-only: Claude can read and search the project but not change it. This ends
-  when Claude answers with `lumate_reply`, or after 15 minutes.
+- A colleague's question never locks the session (0.7.1). Your hooks only say that one is waiting ("read it with `lumate_requests`");
+  the request itself asks Claude to answer from what it can read and change nothing, and Lumate takes the answer only through
+  `lumate_reply`. Your own Claude Code permission settings stay the gate for anything Claude does.
 
 ## Survives server restarts
 

@@ -3,7 +3,7 @@
 //
 // What is read: only regular files whose real path is inside the real path of the project folder (a link in the path, or as the file
 // itself, is followed only if it still ends inside; a link AS the file is refused), at most 10 files of 25 MB, never a file with a secret-like
-// name in any segment (the same list as hooks' guard.sh, which a test compares). The path itself is never sent: only the file's own name.
+// name in any segment (the list the read-only guard used until 0.7.1; a test pins it). The path itself is never sent: only the file's own name.
 'use strict';
 const fs = require('node:fs');
 const os = require('node:os');
@@ -12,7 +12,7 @@ const path = require('node:path');
 const MAX_FILES = 10;
 const MAX_BYTES = 25 * 1024 * 1024;
 
-// The names that hold secrets: one path segment, lower-cased. Keep in step with secret_name() in guard.sh (test/request-files.test.js compares them).
+// The names that hold secrets: one path segment, lower-cased (test/request.test.js pins the list).
 const SECRET_GLOBS = ['.env*', '*.env', '*.env.*', '.lumate*', '*.pem', '*.key', '*.p12', '*.keystore', 'id_rsa*', 'id_dsa*', 'id_ecdsa*', 'id_ed25519*',
   '.npmrc', '.netrc', '.pypirc', 'credentials*', 'secrets*', 'service_account*.json', '.git', '.ssh', '.aws'];
 const globToRegExp = (g) => new RegExp(`^${g.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
@@ -22,7 +22,7 @@ const hasSecretSegment = (p) => String(p).split(/[\\/:]+/).some((seg) => seg && 
 
 class Refused extends Error {}
 
-const lower = (p) => p.toLowerCase(); // as guard.sh: a case-insensitive file system must not let a differently written path escape the check
+const lower = (p) => p.toLowerCase(); // a case-insensitive file system must not let a differently written path escape the check
 
 // One file: the checked absolute path and its stat, or throws Refused with a sentence for the developer.
 function check(root, rootReal, given) {

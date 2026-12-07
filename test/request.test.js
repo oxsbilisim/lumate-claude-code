@@ -12,12 +12,10 @@ const SCRIPTS = path.join(__dirname, '..', 'plugins', 'lumate', 'scripts');
 const PROXY = path.join(SCRIPTS, 'mcp-proxy.js');
 const rf = require(path.join(SCRIPTS, 'request-files.js'));
 
-// --- the secret list is the guard's list ---------------------------------------------------------------------------------------------
-test('the secret names are the ones guard.sh refuses', () => {
-  const guard = fs.readFileSync(path.join(SCRIPTS, 'guard.sh'), 'utf8');
-  const line = guard.split('\n').find((l) => /^\s*\.env\* \|/.test(l));
-  assert.ok(line, 'the secret_name case line was not found in guard.sh');
-  const globs = line.trim().replace(/\) return 0 ;;.*$/, '').split('|').map((g) => g.trim());
+// --- the secret list (guard.sh's list until 0.7.1; the upload check keeps it) ------------------------------------------------------------
+test('the secret names stay the ones the read-only guard refused', () => {
+  const globs = ['.env*', '*.env', '*.env.*', '.lumate*', '*.pem', '*.key', '*.p12', '*.keystore', 'id_rsa*', 'id_dsa*', 'id_ecdsa*', 'id_ed25519*',
+    '.npmrc', '.netrc', '.pypirc', 'credentials*', 'secrets*', 'service_account*.json', '.git', '.ssh', '.aws'];
   assert.deepEqual([...globs].sort(), [...rf.SECRET_GLOBS].sort());
   for (const name of ['.env', '.env.local', 'prod.env', '.lumate.env', 'k.PEM', 'id_rsa.pub', 'credentials.json', 'Secrets.yml', 'service_account_x.json', '.git', '.SSH']) {
     assert.ok(rf.isSecretName(name), name);

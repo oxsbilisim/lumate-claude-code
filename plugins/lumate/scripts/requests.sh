@@ -1,7 +1,8 @@
 #!/bin/sh
-# UserPromptSubmit and PostToolUse: counts as a beat (the person is working) and carries the requests Lumate has for this session as
-# context. `requests.sh prompt` prints text; `requests.sh tool` prints PostToolUse's JSON, at most once a minute (a stamp file).
-# The text is already fenced by Lumate as data; it is cleaned again here. Fails quiet.
+# UserPromptSubmit and PostToolUse: counts as a beat (the person is working) and tells the session that Lumate has a request for it:
+# one pointer line per request (who asks, its id, "read it with lumate_requests"), never the request's own words, and never a
+# permission decision (0.7.1: no read-only lock). `requests.sh prompt` prints text; `requests.sh tool` prints PostToolUse's JSON, at
+# most once a minute (a stamp file). Fails quiet.
 mode=${1:-prompt}
 input=$(cat 2>/dev/null)
 here=$(cd "$(dirname "$0")" && pwd) || exit 0
@@ -11,8 +12,8 @@ sid=$(lumate_session_id "$input")
 lumate_setup "$input"
 lumate_ready || exit 0
 dir=$(lumate_state_dir) || exit 0
+rm -f "$dir"/colleague-*.marker 2>/dev/null   # 0.7.0's read-only markers: nothing reads them any more
 if [ "$mode" = "tool" ]; then
-  case $(lumate_tool_name "$input") in *lumate_reply) lumate_reply_accepted "$sid" "$input" ;; esac   # the guard lifts for that request only, and only once Lumate accepted the reply
   stamp="$dir/requests-$sid.stamp"
   now=$(date +%s)
   last=$(cat "$stamp" 2>/dev/null)
@@ -20,10 +21,9 @@ if [ "$mode" = "tool" ]; then
   [ $((now - last)) -ge "${LUMATE_TOOL_EVERY:-60}" ] || exit 0
   printf '%s' "$now" >"$stamp" 2>/dev/null
 fi
-text=$(lumate_get "/api/connector/sessions/requests?session_id=$sid&role=$(lumate_role)" 4) || exit 0
+text=$(lumate_get "/api/connector/sessions/requests?session_id=$sid&role=$(lumate_role)&form=pointer" 4) || exit 0
 text=$(printf '%s' "$text" | lumate_clean)
 [ -n "$text" ] || exit 0
-lumate_note_requests "$sid" "$text"
 text=$(printf '%s\n' "$text" | lumate_wrap)
 if [ "$mode" = "tool" ]; then
   printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}\n' "$(printf '%s' "$text" | lumate_json_escape)"

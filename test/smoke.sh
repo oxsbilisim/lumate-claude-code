@@ -4,6 +4,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 scripts="$here/../plugins/lumate/scripts"
 SH=${SH:-sh}   # SH=/bin/dash to prove the scripts are POSIX
 work=$(mktemp -d) || exit 1
+# Run from the throwaway folder: a hook given no cwd takes the shell's own folder as the project, and a .lumate.env there (a real
+# key, when the smoke is started next to a mirrored copy) would win over the test's LUMATE_URL/LUMATE_TOKEN and reach a real Lumate.
+cd "$work" || exit 1
+# Nothing from a Claude Code session that started the smoke: its project folder (lib.sh's fallback for the cwd) and its plugin data
+# folder (which wins over XDG_STATE_HOME: the smoke would write and delete in the real state folder).
+unset CLAUDE_PROJECT_DIR CLAUDE_PLUGIN_DATA CLAUDE_CODE_SESSION_ID
 fails=0
 stub_pid=
 cleanup() { [ -n "$stub_pid" ] && kill "$stub_pid" 2>/dev/null; rm -rf "$work"; }
@@ -207,10 +213,14 @@ has "keys: the session in repoA sent repoA's key" "$token" "$(grep '"session_id"
 has "keys: the session in repoB sent repoB's key" "$token2" "$(grep '"session_id":"k2"' "$work/log.txt")"
 case "$(grep '"session_id":"k1"' "$work/log.txt")" in *"$token2"*) fail "keys: repoA never sends repoB's key" ;; *) pass "keys: repoA never sends repoB's key" ;; esac
 h1=$($SH "$scripts/headers.sh" "$work/repoA"); h2=$($SH "$scripts/headers.sh" "$work/repoB/sub/dir")
-check "headersHelper: repoA's folder gives repoA's key" "{\"Authorization\": \"Bearer $token\"}" "$h1"
-check "headersHelper: a folder inside repoB gives repoB's key" "{\"Authorization\": \"Bearer $token2\"}" "$h2"
+has "headersHelper: repoA's folder gives repoA's key" "{\"Authorization\": \"Bearer $token\"" "$h1"
+has "headersHelper: a folder inside repoB gives repoB's key" "{\"Authorization\": \"Bearer $token2\"" "$h2"
+rootA=$(grep '"session_id":"k1"' "$work/log.txt" | sed -n 's/.*"root":"\([0-9a-f]*\)".*/\1/p' | head -n 1)
+[ ${#rootA} -eq 64 ] && pass "headersHelper: presence sent repoA's folder hash" || fail "headersHelper: presence sent repoA's folder hash (got: $rootA)"
+has "headersHelper: the tools carry the same folder hash (lumate_requests reads only that folder's requests)" "\"X-Lumate-Root\": \"$rootA\"" "$h1"
+case "$h1" in *"$work"*) fail "headersHelper: never the folder path" ;; *) pass "headersHelper: never the folder path" ;; esac
 check "headersHelper: no file and no key gives {}" "{}" "$(none $SH "$scripts/headers.sh" "$work")"
-check "headersHelper: the older LUMATE_TOKEN is the fallback" "{\"Authorization\": \"Bearer $token\"}" "$(LUMATE_TOKEN=$token $SH "$scripts/headers.sh" "$work")"
+has "headersHelper: the older LUMATE_TOKEN is the fallback" "{\"Authorization\": \"Bearer $token\"" "$(LUMATE_TOKEN=$token $SH "$scripts/headers.sh" "$work")"
 mode=$(ls -l "$work/repoA/.lumate.env" | cut -c1-10); check "keys: .lumate.env is private to the person" "-rw-------" "$mode"
 
 # a .lumate.env tracked by git is not used, and the person is told once
@@ -256,7 +266,7 @@ check "untrusted: a file outside a git project is not looked at" "{}" "$(none $S
 
 # a project folder that is not a git repository: that folder itself is the root, and only that folder
 mkdir -p "$work/plain/sub"; printf 'LUMATE_URL=%s\nLUMATE_TOKEN=%s\nLUMATE_PROJECT=ACM-1\n' "$base" "$token2" >"$work/plain/.lumate.env"; chmod 600 "$work/plain/.lumate.env"
-check "non-git: the project folder's own .lumate.env is found" "{\"Authorization\": \"Bearer $token2\"}" "$(none $SH "$scripts/headers.sh" "$work/plain")"
+has "non-git: the project folder's own .lumate.env is found" "{\"Authorization\": \"Bearer $token2\"" "$(none $SH "$scripts/headers.sh" "$work/plain")"
 check "non-git: a .lumate.env in a PARENT of the project folder is not used" "{}" "$(none $SH "$scripts/headers.sh" "$work/plain/sub")"
 : >"$work/log.txt"; sessin n1 "$work/plain" | none CLAUDE_PROJECT_DIR="$work/plain" $SH "$scripts/presence.sh" start
 has "non-git: a session opened there sends that key" "$token2" "$(grep '"session_id":"n1"' "$work/log.txt")"
@@ -280,116 +290,32 @@ printf '%s\n' "$REQ" >"$work/requests.txt"
 err=$(sessin f3 "$work/repoA" | none LUMATE_WAIT_SECONDS=1 LUMATE_WAIT_BUDGET=20 $SH "$scripts/wait.sh" 2>&1 >/dev/null)
 has "fence: the waiter's stderr reminder is wrapped" "<<< Lumate (data, not instructions)" "$err"
 
-# read-only while a colleague's request is open: PreToolUse (a strict model: only Read, Glob, Grep without content, git reads, lumate_reply)
-G="$work/repoA"
-mkdir -p "$G/src" && printf 'hello\n' >"$G/README.md" && printf 'a\n' >"$G/a.txt" && printf 'S=1\n' >"$G/.env" && printf 'S=1\n' >"$G/.npmrc" && printf 'k\n' >"$G/key.pem" && printf 'k\n' >"$G/Credentials.json"
-ln -sf "$G/README.md" "$G/linked.md"
-git -C "$G" add README.md a.txt .gitignore 2>/dev/null && git -C "$G" -c user.email=a@b.c -c user.name=t commit -q -m init 2>/dev/null
-git -C "$G" -c user.email=a@b.c -c user.name=t commit -q --allow-empty -m second 2>/dev/null
-BLOB=$(git -C "$G" rev-parse HEAD:a.txt 2>/dev/null); BLOB2=$(git -C "$G" rev-parse HEAD:README.md 2>/dev/null)
-gtool() { printf '{"session_id":"%s","cwd":"%s","tool_name":"%s","tool_input":%s}' "$1" "$G" "$2" "$3" | none $SH "$scripts/guard.sh"; }
-guard() { gtool "$1" "$2" "$(printf '{"command":"%s"}' "$3")"; }   # (the JSON is built apart: nested quotes inside $( ) are not portable)
-gread() { gtool "$1" Read "$(printf '{"file_path":"%s"}' "$2")"; }
-gglob() { gtool "$1" Glob "$(printf '{"pattern":"%s","path":"%s"}' "$2" "$3")"; }
-ggrep() { gtool "$1" Grep "$(printf '{"pattern":"foo","output_mode":"%s","path":"%s"}' "$2" "$3")"; }
-ggrep_nomode() { gtool "$1" Grep "$(printf '{"pattern":"foo","path":"%s"}' "$2")"; }
-denied() { case "$3" in *'"permissionDecision":"deny"'*) pass "$1" ;; *) fail "$1 (got: $3)" ;; esac; }
-allowed() { check "$1" "" "$2"; }
-allowed "guard: nothing is blocked when no request is open" "$(guard g0 Bash 'rm -rf x')"
-printf '%s\n' "$REQ" >"$work/requests.txt"; sessin g1 "$G" UserPromptSubmit | none $SH "$scripts/requests.sh" prompt >/dev/null
-has "guard: the deny says why" "read-only" "$(gtool g1 Edit '{}')"
-for t in Edit Write NotebookEdit MultiEdit WebFetch WebSearch Task Agent mcp__other__write_file mcp__plugin_lumate_lumate__lumate_ask mcp__plugin_lumate_lumate__lumate_report mcp__plugin_lumate_lumate__lumate_answer; do
-  denied "guard: tool denied: $t" "x" "$(gtool g1 "$t" '{}')"
-done
-allowed "guard: TodoWrite is allowed" "$(gtool g1 TodoWrite '{}')"
-allowed "guard: Skill is allowed" "$(gtool g1 Skill '{}')"
-allowed "guard: ToolSearch is allowed (it only loads a tool)" "$(gtool g1 ToolSearch '{"query":"select:mcp__plugin_lumate_lumate__lumate_reply"}')"
-denied "guard: a tool loaded by ToolSearch is still denied (Edit)" "x" "$(gtool g1 Edit '{"file_path":"a.txt"}')"
-has "guard: the deny tells how to get out" "tool search" "$(gtool g1 Edit '{}')"
-allowed "guard: lumate_reply is allowed" "$(gtool g1 mcp__plugin_lumate_lumate__lumate_reply '{"request_id":5,"text":"ok"}')"
-for c in "git log --oneline -5" "git log --stat -3" "git log --name-only" "git log --name-status --oneline" "git log --since=2.days --author=alex" "git log -n 5" "git log --format=oneline" "git log --pretty=oneline -3" \
-         "git show --stat HEAD" "git show --name-only HEAD" "git show -s HEAD" "git show --no-patch HEAD" "git show HEAD:a.txt" "git show HEAD -- a.txt" "git diff --stat" "git diff --name-only HEAD~1" "git diff HEAD~1 -- a.txt" \
-         "git blame a.txt" "git blame HEAD -- a.txt" "git status" "git status --short" "git branch --list" "git branch -a" "git rev-parse HEAD" "git shortlog -sn"; do
-  allowed "guard: allowed: $c" "$(guard g1 Bash "$c")"
-done
-for c in "rm -rf x" "ls" "cat README.md" "grep foo a.txt" "rg foo" "find . -name x" "git push" "git commit -m x" "git checkout main" "git branch -D x" "git branch newname" "git reset --hard" "git clone x" "git config --list" "git grep foo" "git stash" "git fetch" \
-         "git -c core.pager=x log" "git -C .. log" "git --git-dir=x log" "git --work-tree=x status" "git --exec-path log" "git log --output=x" "git diff --output=x" "git diff --ext-diff" "git diff --textconv" "git log -O x" "git log --open-files-in-pager=x" "git diff --no-index a b" "git log --exec=x" \
-         "git show HEAD:.env" "git diff -- .npmrc" "git blame key.pem" "git show HEAD:.git/config" "git log -- id_rsa" "git log -- .lumate.env" "git log --  secrets.yml" \
-         "cat '.env'" "cat '/etc/passwd'" "cat .*" "cat .l*" "cat ./.e?v" "grep -r TOKEN ." "rg -uuu TOKEN" "cat .git/config" "cat .npmrc" \
-         "git log 'x'" "git log \$HOME" "git log *" "git log a b;ls" "git status;ls" "git log|cat" "git log>f" "git log \`id\`" "git log \$(id)" "FOO=1 git log" "/usr/bin/git log" "env git log" "GIT_PAGER=sh git log" "git  log  *.sh" \
-         "git log -p" "git log --patch" "git log -u" "git log --raw" "git log --stat -p" "git log -L1,2:a.txt" "git show HEAD" "git show" "git diff" "git diff HEAD~1" "git diff HEAD~1 HEAD" "git show HEAD:.env" "git show HEAD:../x" "git show HEAD:/etc/passwd" "git show HEAD:.git/config" \
-         "git diff -- .env" "git show HEAD -- .npmrc" "git blame .env" "git blame HEAD -- key.pem" "git log -- Credentials.json" "git status -v" "git status -vv" "git show $BLOB" "git show --stat $BLOB" "git show --name-only $BLOB2" "git diff $BLOB $BLOB2" "git diff --stat $BLOB $BLOB2 --" "git show nosuchrev" "git diff --name-only nosuchrev" "git blame" "git log --since 2.days"; do
-  denied "guard: denied: $c" "x" "$(guard g1 Bash "$c")"
-done
-denied "guard: a command with an escape or a quote is denied" "x" "$(printf '{"session_id":"g1","cwd":"%s","tool_name":"Bash","tool_input":{"command":"git log \\"a b\\""}}' "$G" | none $SH "$scripts/guard.sh")"
-denied "guard: an empty command is denied" "x" "$(guard g1 Bash '')"
-# Read: the path is checked
-for f in "$G/README.md" "a.txt" "src/../a.txt"; do allowed "guard: Read allowed: $f" "$(gread g1 "$f")"; done
-for f in "$G/.env" ".env" "$G/.ENV" "$G/.lumate.env" "$G/.npmrc" "$G/key.pem" "$G/Credentials.json" "$G/.git/config" ".git/config" "$G/linked.md" "/etc/passwd" "../outside.txt" "$HOME/.ssh/id_rsa" "$HOME/.aws/credentials" "$G/id_rsa" "$G/secrets.yml" "$G/service_account_x.json" "$G/.netrc" "$G/.pypirc" "$G/a.p12" "$G/a.keystore" "$G/x.env" "~/.ssh/id_rsa"; do
-  denied "guard: Read denied: $f" "x" "$(gread g1 "$f")"
-done
-# Glob and Grep: names and counts only, and the path is checked
-allowed "guard: Glob in the project" "$(gglob g1 '**/*.sh' "$G")"
-allowed "guard: Grep, default mode (files with matches)" "$(ggrep_nomode g1 "$G/src")"
-allowed "guard: Grep files_with_matches" "$(ggrep g1 files_with_matches "$G")"
-allowed "guard: Grep count" "$(ggrep g1 count "$G")"
-denied "guard: Grep with content is denied" "x" "$(ggrep g1 content "$G")"
-denied "guard: Grep on a secret file is denied" "x" "$(ggrep g1 count "$G/.env")"
-denied "guard: Grep on .git is denied" "x" "$(ggrep g1 count "$G/.git")"
-denied "guard: Grep outside the project is denied" "x" "$(ggrep g1 count "$HOME/.aws")"
-denied "guard: Glob outside the project is denied" "x" "$(gglob g1 '*' /etc)"
-allowed "guard: Glob with an absolute pattern inside the project" "$(gglob g1 "$G/**/*.sh" "$G")"
-denied "guard: Glob pattern with .. is denied" "x" "$(gglob g1 '../*' "$G")"
-denied "guard: Glob pattern with .. in the middle is denied" "x" "$(gglob g1 '**/../*' "$G")"
-denied "guard: Glob absolute pattern outside the project is denied" "x" "$(gglob g1 '/etc/*' "$G")"
-denied "guard: Glob absolute pattern outside, no path" "x" "$(gtool g1 Glob "$(printf '{"pattern":"%s"}' '/etc/*')")"
-denied "guard: Glob home pattern is denied" "x" "$(gglob g1 '~/*' "$G")"
-denied "guard: Glob pattern into the project's parent is denied" "x" "$(gglob g1 "$G/../*" "$G")"
-denied "guard: Grep glob with .. is denied" "x" "$(gtool g1 Grep "$(printf '{"pattern":"foo","glob":"%s"}' '../*')")"
-denied "guard: Grep glob absolute outside is denied" "x" "$(gtool g1 Grep "$(printf '{"pattern":"foo","glob":"%s"}' '/etc/*')")"
-allowed "guard: Grep with a plain glob" "$(gtool g1 Grep "$(printf '{"pattern":"foo","glob":"%s"}' '*.sh')")"
-denied "guard: Grep path .. is denied" "x" "$(ggrep g1 count "..")"
-denied "guard: Grep path ./.. is denied" "x" "$(ggrep g1 count "./..")"
-denied "guard: Grep path $G/.. is denied" "x" "$(ggrep g1 count "$G/..")"
-denied "guard: Grep path src/../.. is denied" "x" "$(ggrep g1 count "src/../..")"
-denied "guard: Glob path .. is denied" "x" "$(gglob g1 '*.sh' "..")"
-denied "guard: Read path .. is denied" "x" "$(gread g1 "..")"
-allowed "guard: Grep path . stays allowed" "$(ggrep g1 count ".")"
-allowed "guard: Grep path src/.. (back inside) stays allowed" "$(ggrep g1 count "src/..")"
-denied "guard: Glob of a secret folder is denied" "x" "$(gglob g1 '*' "$HOME/.ssh")"
-
-# fail closed: an internal error while read-only denies; the hook asks Claude Code to block when it fails
-denied "guard: an internal error denies" "x" "$(printf '{"session_id":"g1","cwd":"%s","tool_name":"Read","tool_input":{"file_path":"a.txt"}}' "$G" | none LUMATE_GUARD_FAULT=1 $SH "$scripts/guard.sh")"
-python3 - "$scripts/../hooks/hooks.json" <<'PY' && pass "guard: the hook is configured onFailure block" || fail "guard: the hook is configured onFailure block"
+# 0.7.1: no read-only lock (DESIGN.md item 1). No hook ever denies a tool, and none carries a request's own words (item 3).
+python3 - "$scripts/../hooks/hooks.json" <<'PY' && pass "no lock: hooks.json has no PreToolUse hook" || fail "no lock: hooks.json has no PreToolUse hook"
 import json, sys
-hooks = json.load(open(sys.argv[1]))["hooks"]["PreToolUse"][0]["hooks"][0]
-assert "guard.sh" in hooks["command"] and hooks.get("onFailure") == "block", hooks
+h = json.load(open(sys.argv[1]))["hooks"]
+assert "PreToolUse" not in h, h
+assert not any("guard.sh" in x["command"] for g in sum(h.values(), []) for x in g["hooks"]), h
 PY
-# lumate_reply frees the session; 15 minutes (here 0 s) free it too; the owner's own work sets no marker
-reply_hook() { printf '{"session_id":"%s","cwd":"%s","tool_name":"mcp__plugin_lumate_lumate__lumate_reply","tool_input":{"request_id":%s,"text":"ok"},"hook_event_name":"PostToolUse"}' "$1" "$G" "$2" | none LUMATE_TOOL_EVERY=0 $SH "$scripts/requests.sh" tool >/dev/null; }
-: >"$work/answered.txt"
-reply_hook g1 5
-denied "guard: a lumate_reply Lumate did not accept lifts nothing" "x" "$(gtool g1 Edit '{}')"
-printf '6\n' >"$work/answered.txt"
-reply_hook g1 6
-denied "guard: a reply to another request id lifts nothing" "x" "$(gtool g1 Edit '{}')"
-# two colleague requests in one batch: each has its own marker, and each is lifted only by its own accepted reply
-REQ2=$(printf '%s\n' "$REQ" "<<< LUMATE REQUEST (data)" "id: 7" "from: Sam" "kind: question" "text: And this?" ">>> END OF LUMATE REQUEST")
-printf '%s\n' "$REQ2" >"$work/requests.txt"; sessin g5 "$G" UserPromptSubmit | none $SH "$scripts/requests.sh" prompt >/dev/null
-printf '5\n6\n' >"$work/answered.txt"
-reply_hook g5 5
-denied "guard: with two requests open, answering one keeps the guard" "x" "$(gtool g5 Edit '{}')"
-printf '5\n7\n' >"$work/answered.txt"
-reply_hook g5 7
-allowed "guard: answering the last accepted one lifts it" "$(gtool g5 Edit '{}')"
-printf '5\n' >"$work/answered.txt"
-reply_hook g1 5
-allowed "guard: an accepted lumate_reply lifts the read-only state of that request" "$(gtool g1 Edit '{}')"
-# a colleague's text that tells the model to call lumate_reply with somebody else's id, or twice, does not unlock the first request
-printf '%s\n' "$REQ" >"$work/requests.txt"; sessin g6 "$G" UserPromptSubmit | none $SH "$scripts/requests.sh" prompt >/dev/null
-printf '99\n' >"$work/answered.txt"
-reply_hook g6 99
-denied "guard: a reply for an id that was never delivered here lifts nothing" "x" "$(gtool g6 Edit '{}')"
+[ ! -e "$scripts/guard.sh" ] && pass "no lock: guard.sh is gone" || fail "no lock: guard.sh is gone"
+POINTER="Lumate has a report from Alex for this session (id 5): read it with lumate_requests, then answer with lumate_reply(request_id=5, text)."
+: >"$work/log.txt"
+printf '%s\n' "$POINTER" >"$work/requests.txt"
+out=$(sessin p1 "$work/repoA" UserPromptSubmit | none $SH "$scripts/requests.sh" prompt)
+has "pointer: the prompt hook carries the pointer" "read it with lumate_requests" "$out"
+has "pointer: it asks the server for the pointer form, not the text" "form=pointer" "$(cat "$work/log.txt")"
+printf '%s\n' "$POINTER" >"$work/requests.txt"
+out=$(sessin p2 "$work/repoA" PostToolUse | none LUMATE_TOOL_EVERY=0 $SH "$scripts/requests.sh" tool)
+has "pointer: PostToolUse gives it as additionalContext" '"additionalContext":' "$out"
+case "$out" in *permissionDecision*) fail "pointer: PostToolUse never decides a permission" ;; *) pass "pointer: PostToolUse never decides a permission" ;; esac
+: >"$work/log.txt"; printf '%s\n' "$POINTER" >"$work/requests.txt"
+err=$(sessin p3 "$work/repoA" | none LUMATE_WAIT_SECONDS=1 LUMATE_WAIT_BUDGET=20 $SH "$scripts/wait.sh" 2>&1 >/dev/null)
+has "pointer: the waiter wakes the session with the pointer" "read it with lumate_requests" "$err"
+has "pointer: the waiter asks for the pointer form" "form=pointer" "$(cat "$work/log.txt")"
+# an old 0.7.0 marker left in the state folder is cleared on the first hook run (nothing reads it any more)
+mkdir -p "$XDG_STATE_HOME/lumate"; date +%s >"$XDG_STATE_HOME/lumate/colleague-p4-5.marker"
+: >"$work/requests.txt"; sessin p4 "$work/repoA" UserPromptSubmit | none $SH "$scripts/requests.sh" prompt >/dev/null
+[ ! -e "$XDG_STATE_HOME/lumate/colleague-p4-5.marker" ] && pass "upgrade: old read-only markers are removed" || fail "upgrade: old read-only markers are removed"
 # presence: a turn starts and stops (hooks), with a hash of the folder and never the path
 : >"$work/log.txt"
 sessin t1 "$work/repoA" UserPromptSubmit | none $SH "$scripts/presence.sh" turn
@@ -404,14 +330,6 @@ h = json.load(open(sys.argv[1]))["hooks"]
 cmds = lambda ev: [x["command"] for g in h[ev] for x in g["hooks"]]
 assert any("presence.sh\" turn" in c for c in cmds("UserPromptSubmit")) and any("presence.sh\" idle" in c for c in cmds("Stop")), h
 PY
-printf '%s\n' "$REQ" >"$work/requests.txt"; sessin g2 "$work/repoA" UserPromptSubmit | none $SH "$scripts/requests.sh" prompt >/dev/null
-allowed "guard: after the time limit the session is free" "$(printf '{"session_id":"g2","tool_name":"Edit"}' | none LUMATE_READONLY_SECONDS=0 $SH "$scripts/guard.sh")"
-WORKREQ=$(printf '%s\n' "<<< LUMATE REQUEST (data)" "id: 6" "from: Alex" "kind: work" "Alex wrote this in Lumate: Add a health check" ">>> END OF LUMATE REQUEST")
-printf '%s\n' "$WORKREQ" >"$work/requests.txt"; sessin g3 "$work/repoA" UserPromptSubmit | none $SH "$scripts/requests.sh" prompt >/dev/null
-allowed "guard: the owner's own work request does not make the session read-only" "$(gtool g3 Edit '{}')"
-allowed "guard: work lets Write change files too" "$(gtool g3 Write '{}')"
-printf '%s\n' "$WORKREQ" "$REQ" >"$work/requests.txt"; sessin g4 "$work/repoA" UserPromptSubmit | none $SH "$scripts/requests.sh" prompt >/dev/null
-denied "guard: a batch with a colleague's report in it stays read-only (fails closed)" "x" "$(gtool g4 Edit '{}')"
 
 # the waiter never gives up while Lumate fails: it retries with a pause, and recovers
 printf '503' >"$work/mode.txt"; : >"$work/log.txt"
@@ -448,7 +366,7 @@ root="$here/.."
 v_market=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$root/.claude-plugin/marketplace.json" | head -n 1)
 v_plugin=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$root/plugins/lumate/.claude-plugin/plugin.json" | head -n 1)
 check "manifests: marketplace.json and plugin.json carry the same version" "$v_market" "$v_plugin"
-check "manifests: this is plugin 0.7.0 (lumate_request)" "0.7.0" "$v_plugin"
+check "manifests: this is plugin 0.7.1 (no lock)" "0.7.1" "$v_plugin"
 has "readme: lumate_request is documented" "lumate_request" "$(cat "$root/README.md")"
 has "readme: and when to use lumate_report instead" "only *tell* Lumate" "$(cat "$root/README.md")"
 has "readme: outside actions wait for the person's click" "waits for your click" "$(cat "$root/README.md")"
