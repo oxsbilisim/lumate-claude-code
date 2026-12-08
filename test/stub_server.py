@@ -70,7 +70,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/connector/sessions/main":
             if not authed:
                 return self.reply(401, b"{}")
-            return self.reply(404, b'{"detail":"not seen"}', "application/json") if '"session_id":"unseen"' in body else self.reply(200, b'{"ok":true}', "application/json")
+            if '"session_id":"unseen"' in body:
+                return self.reply(404, b'{"detail":"not seen"}', "application/json")
+            if '"main":false' in body:
+                return self.reply(200, b'{"ok":true,"main":false,"message":"This session is no longer a main session."}', "application/json")
+            if '"default":true' in body:
+                return self.reply(200, b'{"ok":true,"main":true,"message":"This session is now your default main: requests that name no project come here."}', "application/json")
+            return self.reply(200, b'{"ok":true,"main":true,"message":"This session is now your main for ACM-1 Lumate: that project\'s requests come here. It was: shop \\u00b7 main, started 09:12.\u001b[31m"}', "application/json")
         return self.reply(404)
 
     def log_message(self, *args):

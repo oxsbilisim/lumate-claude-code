@@ -124,6 +124,12 @@ lumate_post() {
     curl -sS --fail --connect-timeout 2 --max-time "$3" --max-filesize 16384 -K - --data-binary "$2" "${LUMATE_URL%/}$1" >/dev/null 2>&1
 }
 
+# lumate_post_body <path> <json> <max seconds>: as lumate_post, and prints the answer's body (16 KB at most); fails on an HTTP error.
+lumate_post_body() {
+  printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "$LUMATE_TOKEN" |
+    curl -sS --fail --connect-timeout 2 --max-time "$3" --max-filesize 16384 -K - --data-binary "$2" "${LUMATE_URL%/}$1" 2>/dev/null
+}
+
 # lumate_repo / lumate_branch <root>: the repository's NAME (never a path) and the branch, in plain characters only.
 lumate_repo() { printf '%s' "${1##*/}" | tr -cd 'A-Za-z0-9._ -' | cut -c1-120; }
 lumate_branch() { { git -C "$1" symbolic-ref --short -q HEAD 2>/dev/null || git -C "$1" rev-parse --short HEAD 2>/dev/null; } | tr -cd 'A-Za-z0-9._/-' | cut -c1-120; }

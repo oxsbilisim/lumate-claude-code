@@ -35,7 +35,7 @@ prompt to paste into Claude Code in the project folder. It writes the project's 
     key (the `.lumate.env` of **Connect to Claude Code**) is still *your* key: the request goes to your private conversation, with the
     project named in the "from your Claude Code (<project>)" line. Only the answer to *this* request is returned by `lumate_request_result`.
 - `/lumate-report` sends a short report of the session. An automatic report once per session is available with `LUMATE_AUTO_REPORT=1`.
-- `/lumate-main` marks a session as your main one; `LUMATE_SESSION_ROLE=helper` makes a session that another agent drives a helper,
+- `/lumate-main` marks a session as your main one for its project (each project keeps its own; `/lumate-main default` is for requests that name no project); `LUMATE_SESSION_ROLE=helper` makes a session that another agent drives a helper,
   which Lumate never asks anything.
 - `/lumate-link <address> <code>` connects a project with the line shown in Lumate's dialog.
 - Waiting questions are shown at session start and after your prompts, each once. These come only with the personal `LUMATE_URL` and

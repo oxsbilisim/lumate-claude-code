@@ -20,7 +20,7 @@ const http = require('node:http');
 const https = require('node:https');
 const requestFiles = require('./request-files.js');
 
-const VERSION = '0.7.1';
+const VERSION = '0.7.2';
 const num = (name, dflt) => { const v = Number(process.env[name]); return Number.isFinite(v) && v >= 0 && process.env[name] !== '' && process.env[name] != null ? v : dflt; };
 const RETRY_MS = num('LUMATE_PROXY_RETRY_MS', 180000);
 const BACKOFF_MS = Math.max(1, num('LUMATE_PROXY_BACKOFF_MS', 500));

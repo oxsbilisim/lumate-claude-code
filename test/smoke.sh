@@ -173,11 +173,17 @@ has "presence: any other value is a person" '"role":"person"' "$(cat "$work/log.
 : >"$work/log.txt"
 out=$(cd "$work/repoA" && none CLAUDE_PROJECT_DIR="$work/repoA" $SH "$scripts/main.sh" m1); code=$?
 check "main: exit 0" 0 "$code"
-has "main: says this is the main session" "now your main Claude Code session" "$out"
+has "main: says which project it became main for (Lumate's own words)" "now your main for ACM-1 Lumate" "$out"
+has "main: and which session it took over from" "It was: shop" "$out"
+case "$out" in *"$(printf '\033')"*) fail "main: Lumate's words are cleaned of terminal codes" ;; *) pass "main: Lumate's words are cleaned of terminal codes" ;; esac
 has "main: sends the session id, main true, with the project's key" "POST /api/connector/sessions/main $token {\"session_id\":\"m1\",\"main\":true}" "$(cat "$work/log.txt")"
 out=$(cd "$work/repoA" && none CLAUDE_PROJECT_DIR="$work/repoA" $SH "$scripts/main.sh" m1 off)
-has "main: off says so" "no longer your main one" "$out"
+has "main: off says so" "no longer a main session" "$out"
 has "main: and sends main false" '"main":false' "$(cat "$work/log.txt")"
+: >"$work/log.txt"
+out=$(cd "$work/repoA" && none CLAUDE_PROJECT_DIR="$work/repoA" $SH "$scripts/main.sh" m1 default)
+has "main: default makes it the default main" "default main" "$out"
+has "main: and sends default true" '"main":true,"default":true' "$(cat "$work/log.txt")"
 : >"$work/log.txt"
 out=$(cd "$work/repoA" && none CLAUDE_PROJECT_DIR="$work/repoA" LUMATE_SESSION_ROLE=helper $SH "$scripts/main.sh" m2); code=$?
 check "main: a helper session cannot be main, and sends nothing" "1:" "$code:$(cat "$work/log.txt")"
@@ -366,7 +372,7 @@ root="$here/.."
 v_market=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$root/.claude-plugin/marketplace.json" | head -n 1)
 v_plugin=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$root/plugins/lumate/.claude-plugin/plugin.json" | head -n 1)
 check "manifests: marketplace.json and plugin.json carry the same version" "$v_market" "$v_plugin"
-check "manifests: this is plugin 0.7.1 (no lock)" "0.7.1" "$v_plugin"
+check "manifests: this is plugin 0.7.2 (a main per project)" "0.7.2" "$v_plugin"
 has "readme: lumate_request is documented" "lumate_request" "$(cat "$root/README.md")"
 has "readme: and when to use lumate_report instead" "only *tell* Lumate" "$(cat "$root/README.md")"
 has "readme: outside actions wait for the person's click" "waits for your click" "$(cat "$root/README.md")"

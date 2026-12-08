@@ -1,6 +1,6 @@
 ---
-description: Make this Claude Code session your main one in Lumate (the one Lumate's requests go to); "off" takes it back
-argument-hint: [off]
+description: Make this Claude Code session your main one in Lumate for its project ("default" for requests that name no project; "off" takes it back)
+argument-hint: [default|off]
 allowed-tools: Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/main.sh":*)
 ---
 
@@ -10,6 +10,7 @@ Mark this session as my main Claude Code session in Lumate. Run exactly this com
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/main.sh" "$ARGUMENTS"
 ```
 
-Only one session of mine is main: marking this one unmarks the other. Lumate sends its requests (what did I do today, a question) to
-the main session, and waits for it when it is closed; it never sends them to another session of mine. Helper sessions (started with
-`LUMATE_SESSION_ROLE=helper`) cannot be main.
+A main session is main for its project (the project this folder is linked to): that project's requests from Lumate go to it, and wait
+for it when it is closed. Each project keeps its own main, so marking this one never unmarks another project's. `default` makes this
+session my default main: requests that name no project come here. Lumate's line says which project it became main for and which session
+it took over from. Helper sessions (started with `LUMATE_SESSION_ROLE=helper`) cannot be main.
