@@ -21,7 +21,17 @@ prompt to paste into Claude Code in the project folder. It writes the project's 
 
 ## What it adds
 
-- Tools: `lumate_report`, `lumate_request`, `lumate_request_result`, `lumate_questions`, `lumate_answer`, `lumate_ask`, `lumate_my_tasks`, `lumate_reply`.
+- Tools: `lumate_report`, `lumate_request`, `lumate_request_result`, `lumate_questions`, `lumate_answer`, `lumate_ask`, `lumate_my_tasks`,
+  `lumate_requests`, `lumate_reply`, `lumate_main`.
+- **Live requests (0.8.0, channels).** Start Claude Code with the `lumate` command (`/lumate-link` offers to add it:
+  `alias lumate='claude --dangerously-load-development-channels plugin:lumate@lumate'`). The plugin's proxy holds the session with
+  Lumate and passes each colleague's question, or work you asked for in Lumate, into the session as a `<channel source="lumate">`
+  event with its `request_id`; Claude answers with `lumate_reply`. Plain `claude` still works: the request then shows as one line
+  with your next prompt. Channels are a Claude Code research preview: a Team or Enterprise admin can allow the plugin's channel
+  (`allowedChannelPlugins`, with `channelsEnabled` on); they do not work with `-p`, the SDK, Bedrock, Vertex or Foundry.
+- **Commits (0.8.0).** `/lumate-link` offers to install a post-commit hook (`scripts/commit-hook.sh install|uninstall|status`): a
+  marked block, kept apart from any hook you have, that follows `core.hooksPath`, and posts the commit's sha, first line, branch and
+  repository name in the background. A commit never waits for Lumate and never fails because of it.
 - **Give Lumate a task** (`lumate_request`): "prepare a test sheet for Can, give it to Lumate, and Lumate sends it to Can on WhatsApp". Your
   words arrive in your private conversation with Lumate as if you had typed them there (marked "from your Claude Code"), and Lumate does the
   work with your own rights. `lumate_request_result(id)` shows what Lumate answered, or that it is still working. Use `lumate_report` to
@@ -34,13 +44,13 @@ prompt to paste into Claude Code in the project folder. It writes the project's 
   - It needs a key of yours with the "request" permission (on by default; switch it off per key in Settings → My connections). A project's
     key (the `.lumate.env` of **Connect to Claude Code**) is still *your* key: the request goes to your private conversation, with the
     project named in the "from your Claude Code (<project>)" line. Only the answer to *this* request is returned by `lumate_request_result`.
-- `/lumate-report` sends a short report of the session. An automatic report once per session is available with `LUMATE_AUTO_REPORT=1`.
-- `/lumate-main` marks a session as your main one for its project (each project keeps its own; `/lumate-main default` is for requests that name no project); `LUMATE_SESSION_ROLE=helper` makes a session that another agent drives a helper,
+- `/lumate-report` sends a short report of the session, private to you. With `share: "team"` (only when you ask, or when it answers
+  a teammate's task) the whole report goes to the project, or to the task whose key you name, for the project's people only.
+- `/lumate-main` (the `lumate_main` tool) marks a session as your main one for its project (each project keeps its own; `/lumate-main default` is for requests that name no project); `LUMATE_SESSION_ROLE=helper` makes a session that another agent drives a helper,
   which Lumate never asks anything.
 - `/lumate-link <address> <code>` connects a project with the line shown in Lumate's dialog.
-- Waiting questions are shown at session start and after your prompts, each once. These come only with the personal `LUMATE_URL` and
-  `LUMATE_TOKEN` (a project's key cannot read them).
-- A colleague's question never locks the session (0.7.1). Your hooks only say that one is waiting ("read it with `lumate_requests`");
+- Waiting questions: `lumate_questions` and `lumate_answer` (0.8.0 no longer prints them at session start).
+- A colleague's question never locks the session (0.7.1). The prompt hook only says that one is waiting ("read it with `lumate_requests`");
   the request itself asks Claude to answer from what it can read and change nothing, and Lumate takes the answer only through
   `lumate_reply`. Your own Claude Code permission settings stay the gate for anything Claude does.
 
@@ -55,27 +65,34 @@ the very next call. It writes no files (an optional debug log, `LUMATE_PROXY_DEB
 
 ## What it sends and keeps open
 
-- Presence (session start and end) sends your Lumate server the session id, the repository's name, the branch and the role
-  (person or helper). Never a path.
-- At session start and after each prompt, it fetches waiting questions (sends only your token; personal `LUMATE_URL`/`LUMATE_TOKEN` only).
-- The request check after each prompt, and the wait, send the session id and role. After tool calls the check runs at most once a minute.
-- With `LUMATE_AUTO_REPORT=1`, stopping a session that changed files makes one check call to your Lumate server.
-- A background wait keeps one long poll open per session (up to 6 hours), re-armed after each answer.
-- `/lumate-main` posts this session's id. `/lumate-link` redeems a one-time code.
-- The tools' calls go to `<your address>/mcp` with your key, through the proxy above.
+- The proxy is this session in Lumate: a random session key per Claude Code session, sent as `X-Lumate-Session` on its calls.
+  Presence (start, and end when the session closes) sends that key, the repository's NAME, the branch, a hash of the project
+  folder and the role (person or helper). Never a path.
+- It keeps one long poll open to Lumate (`/api/connector/sessions/wait`, 50 s at a time) while the session runs.
+- The prompt hook, after each prompt and at most once a minute after tool calls, asks whether a request waits for this folder (it
+  sends the folder's hash, not the session).
+- The post-commit hook, if you installed it, posts each commit's sha, first line, branch and repository name.
+- `/lumate-link` redeems a one-time code. The tools' calls go to `<your address>/mcp` with your key, through the proxy.
 - Beyond these calls to your Lumate server, nothing leaves your computer except what you or Claude send through the tools and commands.
 
-The hook scripts never print your key and say nothing when Lumate is unreachable.
+The scripts never print your key and say nothing when Lumate is unreachable.
+
+## Updating from 0.7
+
+0.8.0 removes the session-start, Stop and SessionEnd hooks, the background waiter (`wait.sh`), `presence.sh`, `questions.sh`,
+`stop-report.sh` (and `LUMATE_AUTO_REPORT`) and `main.sh`. The prompt hook removes their leftover files from the plugin's state
+folder on its first run. Lumate keeps serving 0.7 for one release.
 
 ## Requirements
 
-`sh` and `curl` for the hooks, and `node` (18 or newer) on the PATH for the tools. On Windows, Git Bash.
+`sh` and `curl` for the hooks, and `node` (18 or newer) on the PATH for the tools and the channel. On Windows, Git Bash.
 
 ## Check it
 
 ```sh
 sh test/smoke.sh
-node --test test/*.test.js      # the proxy, against a fake server (about 10 seconds)
+sh test/commit-hook.test.sh
+node --test test/*.test.js      # the proxy and the channel, against a fake server (about 15 seconds)
 claude plugin validate .
 claude plugin validate plugins/lumate
 ```

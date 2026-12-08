@@ -87,7 +87,10 @@ test('a normal call goes to /mcp with the key and the answer comes back', async 
     assert.deepEqual((await p.reply(2)).result.tools, TOOLS);
     p.send(rpc(3, 'tools/call', { name: 'lumate_report' }));
     assert.equal((await p.reply(3)).result.content[0].text, 'done lumate_report');
-    assert.ok(srv.seen.every((r) => r.url === '/mcp' && r.auth === 'Bearer key-one' && /event-stream/.test(r.accept)));
+    const mcp = srv.seen.filter((r) => r.url === '/mcp');  // (0.8.0: the session's presence and wait go to /api/connector/sessions/*)
+    assert.equal(mcp.length, 3);
+    assert.ok(mcp.every((r) => r.auth === 'Bearer key-one' && /event-stream/.test(r.accept)));
+    assert.ok(srv.seen.every((r) => r.url === '/mcp' || r.url.startsWith('/api/connector/sessions/')));
     assert.equal(p.stderr.join(''), '');
   } finally { p.stop(); await srv.close(); }
 });
@@ -328,6 +331,8 @@ test('a notification is forwarded and nothing is written back', async () => {
   try {
     p.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
     p.send(rpc(1, 'tools/list')); await p.reply(1);
+    // a notification is sent without waiting for its answer: it may reach the server after the tools/list answer came back
+    for (let i = 0; i < 50 && !srv.seen.some((r) => r.body.includes('notifications/initialized')); i += 1) await new Promise((r) => setTimeout(r, 20));
     assert.ok(srv.seen.some((r) => r.body.includes('notifications/initialized')));
     assert.equal(p.lines.length, 1, 'only the tools/list answer');
   } finally { p.stop(); await srv.close(); }
